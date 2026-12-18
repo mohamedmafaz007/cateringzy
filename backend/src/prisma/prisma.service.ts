@@ -12,12 +12,23 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleInit() {
-    try {
-      await this.$connect();
-      this.logger.log('Connected to PostgreSQL (Neon DB)');
-    } catch (error) {
-      this.logger.error('Failed to connect to PostgreSQL', error);
-      throw error;
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await this.$connect();
+        this.logger.log('Connected to PostgreSQL (Neon DB)');
+        return;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (attempt === maxAttempts) {
+          this.logger.error('Failed to connect to PostgreSQL after retries', error);
+          throw error;
+        }
+        this.logger.warn(
+          `Neon DB connection attempt ${attempt}/${maxAttempts} failed (${msg}); retrying in 2s...`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
     }
   }
 

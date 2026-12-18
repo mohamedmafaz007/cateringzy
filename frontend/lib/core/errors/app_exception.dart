@@ -41,6 +41,13 @@ class AppException implements Exception {
           details: data,
         );
       }
+      if (statusCode == 502 || statusCode == 503 || statusCode == 504) {
+        return AppException(
+          message:
+              'Cateringzy server is waking up or temporarily unavailable ($statusCode). Please try again in a few seconds.',
+          statusCode: statusCode,
+        );
+      }
       return AppException(
         message: 'Server error ($statusCode)',
         statusCode: statusCode,
