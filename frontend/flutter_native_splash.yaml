@@ -1,0 +1,17 @@
+flutter_native_splash:
+  color: "#004D24"
+  color_dark: "#004D24"
+  image: "assets/images/cateringzy_logo.png"
+  image_dark: "assets/images/cateringzy_logo.png"
+  android_gravity: center
+  ios_content_mode: scaleAspectFit
+  fullscreen: true
+  web: false
+  android_12:
+    color: "#004D24"
+    color_dark: "#004D24"
+    image: "assets/images/cateringzy_splash_android12.png"
+    image_dark: "assets/images/cateringzy_splash_android12.png"
+    icon_background_color: "#004D24"
+    icon_background_color_dark: "#004D24"
+

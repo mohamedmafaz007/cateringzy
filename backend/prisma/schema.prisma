@@ -1,0 +1,493 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  OWNER
+  WORKER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+enum SalaryBasis {
+  PER_HOUR
+  PER_SHIFT
+  PER_DAY
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  PAUSED
+  ONGOING
+  COMPLETED
+  CANCELLED
+}
+
+enum ApplicationStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+  COMPLETED
+}
+
+enum AttendanceStatus {
+  UNMARKED
+  PRESENT
+  ABSENT
+}
+
+enum NotificationType {
+  NEW_APPLICATION
+  APPLICATION_SUBMITTED
+  APPLICATION_ACCEPTED
+  WORKER_CONFIRMED
+  APPLICATION_REJECTED
+  APPLICATION_WITHDRAWN
+  ACCEPTED_WORKER_CANCELLED
+  NEW_EVENT_PUBLISHED
+  EVENT_UPDATED
+  EVENT_CANCELLED
+  EVENT_REMINDER
+  EVENT_COMPLETED
+  ATTENDANCE_MARKED
+  ACCOUNT_STATUS
+  SYSTEM
+}
+
+enum DevicePlatform {
+  ANDROID
+  IOS
+  WEB
+}
+
+enum ReportTargetType {
+  USER
+  EVENT
+}
+
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+enum OtpPurpose {
+  REGISTER
+  LOGIN
+  PASSWORD_RESET
+}
+
+model User {
+  id               String        @id @default(uuid()) @db.Uuid
+  role             UserRole
+  mobileNumber     String        @unique @map("mobile_number") @db.VarChar(20)
+  email            String?       @unique @db.VarChar(255)
+  passwordHash     String        @map("password_hash") @db.VarChar(255)
+  isMobileVerified Boolean       @default(false) @map("is_mobile_verified")
+  status           AccountStatus @default(ACTIVE)
+  failedLoginCount Int           @default(0) @map("failed_login_count")
+  lockedUntil      DateTime?     @map("locked_until")
+  lastLoginAt      DateTime?     @map("last_login_at")
+  deletedAt        DateTime?     @map("deleted_at")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  ownerProfile             OwnerProfile?
+  workerProfile            WorkerProfile?
+  sessions                 AccountSession[]
+  notifications            Notification[]
+  deviceTokens             DeviceToken[]
+  markedAttendances        EventAttendance[]         @relation("AttendanceMarker")
+  eventStatusChanges       EventStatusHistory[]      @relation("EventStatusChanger")
+  applicationStatusChanges ApplicationStatusHistory[] @relation("ApplicationStatusChanger")
+  reportsSubmitted         Report[]                  @relation("ReportSubmitter")
+  reportsAgainstUser       Report[]                  @relation("ReportTargetUser")
+  reportsResolved          Report[]                  @relation("ReportResolver")
+  auditLogs                AuditLog[]                @relation("AuditActor")
+
+  @@index([role, status])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model OwnerProfile {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @unique @map("user_id") @db.Uuid
+  fullName            String   @map("full_name") @db.VarChar(120)
+  businessName        String   @map("business_name") @db.VarChar(160)
+  businessAddress     String   @map("business_address") @db.Text
+  city                String?  @db.VarChar(100)
+  state               String?  @db.VarChar(100)
+  postalCode          String?  @map("postal_code") @db.VarChar(20)
+  businessDescription String?  @map("business_description") @db.Text
+  profileImageUrl     String?  @map("profile_image_url") @db.Text
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events Event[]
+
+  @@index([businessName])
+  @@index([city])
+  @@map("owner_profiles")
+}
+
+model WorkerProfile {
+  id                       String    @id @default(uuid()) @db.Uuid
+  userId                   String    @unique @map("user_id") @db.Uuid
+  fullName                 String    @map("full_name") @db.VarChar(120)
+  profileImageUrl          String?   @map("profile_image_url") @db.Text
+  dateOfBirth              DateTime? @map("date_of_birth") @db.Date
+  age                      Int?
+  gender                   Gender?
+  currentLocation          String    @map("current_location") @db.VarChar(160)
+  city                     String?   @db.VarChar(100)
+  state                    String?   @db.VarChar(100)
+  latitude                 Float?
+  longitude                Float?
+  address                  String    @db.Text
+  experienceYears          Int       @default(0) @map("experience_years")
+  previousExperience       String?   @map("previous_experience") @db.Text
+  languagesKnown           String[]  @default([]) @map("languages_known")
+  emergencyContactName     String?   @map("emergency_contact_name") @db.VarChar(120)
+  emergencyContactPhone    String?   @map("emergency_contact_phone") @db.VarChar(20)
+  profileCompletionPercent Int       @default(0) @map("profile_completion_percent")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+
+  user                User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  categoryAssignments WorkerCategoryAssignment[]
+  applications        EventApplication[]
+  attendances         EventAttendance[]
+
+  @@index([city])
+  @@index([experienceYears])
+  @@index([latitude, longitude])
+  @@map("worker_profiles")
+}
+
+model WorkerCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(100)
+  slug        String   @unique @db.VarChar(100)
+  description String?  @db.Text
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workerAssignments WorkerCategoryAssignment[]
+
+  @@map("worker_categories")
+}
+
+model WorkerCategoryAssignment {
+  id               String   @id @default(uuid()) @db.Uuid
+  workerProfileId  String   @map("worker_profile_id") @db.Uuid
+  workerCategoryId String   @map("worker_category_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  workerProfile  WorkerProfile  @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+  workerCategory WorkerCategory @relation(fields: [workerCategoryId], references: [id], onDelete: Cascade)
+
+  @@unique([workerProfileId, workerCategoryId])
+  @@index([workerCategoryId])
+  @@map("worker_category_assignments")
+}
+
+model EventCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(100)
+  slug        String   @unique @db.VarChar(100)
+  description String?  @db.Text
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  events Event[]
+
+  @@map("event_categories")
+}
+
+model Event {
+  id                     String      @id @default(uuid()) @db.Uuid
+  ownerProfileId         String      @map("owner_profile_id") @db.Uuid
+  eventCategoryId        String      @map("event_category_id") @db.Uuid
+  title                  String      @db.VarChar(180)
+  description            String      @db.Text
+  eventDate              DateTime    @map("event_date") @db.Date
+  startTime              String      @map("start_time") @db.VarChar(16)
+  endTime                String      @map("end_time") @db.VarChar(16)
+  venueName              String      @map("venue_name") @db.VarChar(180)
+  address                String      @db.Text
+  city                   String      @db.VarChar(100)
+  state                  String      @db.VarChar(100)
+  postalCode             String      @map("postal_code") @db.VarChar(20)
+  latitude               Float?
+  longitude              Float?
+  workersRequired        Int         @map("workers_required")
+  confirmedWorkersCount  Int         @default(0) @map("confirmed_workers_count")
+  workerCategoriesNeeded String[]    @default([]) @map("worker_categories_needed")
+  minExperienceYears     Int         @default(0) @map("min_experience_years")
+  salaryAmount           Decimal     @map("salary_amount") @db.Decimal(10, 2)
+  salaryBasis            SalaryBasis @map("salary_basis")
+  foodAvailable          Boolean     @default(false) @map("food_available")
+  uniformAvailable       Boolean     @default(false) @map("uniform_available")
+  accommodationAvailable Boolean     @default(false) @map("accommodation_available")
+  additionalInstructions String?     @map("additional_instructions") @db.Text
+  applicationClosingDate DateTime    @map("application_closing_date")
+  status                 EventStatus @default(DRAFT)
+  cancellationReason     String?     @map("cancellation_reason") @db.Text
+  publishedAt            DateTime?   @map("published_at")
+  cancelledAt            DateTime?   @map("cancelled_at")
+  completedAt            DateTime?   @map("completed_at")
+  deletedAt              DateTime?   @map("deleted_at")
+  createdAt              DateTime    @default(now()) @map("created_at")
+  updatedAt              DateTime    @updatedAt @map("updated_at")
+
+  ownerProfile     OwnerProfile           @relation(fields: [ownerProfileId], references: [id], onDelete: Cascade)
+  eventCategory    EventCategory          @relation(fields: [eventCategoryId], references: [id], onDelete: Restrict)
+  roleRequirements EventRoleRequirement[]
+  applications     EventApplication[]
+  attendances      EventAttendance[]
+  statusHistory    EventStatusHistory[]
+  reports          Report[]               @relation("ReportTargetEvent")
+
+  @@index([ownerProfileId, status])
+  @@index([status, eventDate])
+  @@index([city, status])
+  @@index([eventCategoryId])
+  @@index([applicationClosingDate])
+  @@index([latitude, longitude])
+  @@index([deletedAt])
+  @@map("events")
+}
+
+model EventRoleRequirement {
+  id             String   @id @default(uuid()) @db.Uuid
+  eventId        String   @map("event_id") @db.Uuid
+  categoryName   String   @map("category_name") @db.VarChar(120)
+  categorySlug   String   @map("category_slug") @db.VarChar(120)
+  workersNeeded  Int      @map("workers_needed")
+  confirmedCount Int      @default(0) @map("confirmed_count")
+  salaryAmount   Decimal  @map("salary_amount") @db.Decimal(10, 2)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, categorySlug])
+  @@index([eventId])
+  @@map("event_role_requirements")
+}
+
+model EventApplication {
+  id               String            @id @default(uuid()) @db.Uuid
+  eventId          String            @map("event_id") @db.Uuid
+  workerProfileId  String            @map("worker_profile_id") @db.Uuid
+  status           ApplicationStatus @default(PENDING)
+  appliedRoleSlug  String?           @map("applied_role_slug") @db.VarChar(120)
+  appliedRoleName  String?           @map("applied_role_name") @db.VarChar(120)
+  appliedSalary    Decimal?          @map("applied_salary") @db.Decimal(10, 2)
+  coverNote        String?           @map("cover_note") @db.Text
+  rejectionReason  String?           @map("rejection_reason") @db.Text
+  withdrawalReason String?           @map("withdrawal_reason") @db.Text
+  appliedAt        DateTime          @default(now()) @map("applied_at")
+  reviewedAt       DateTime?         @map("reviewed_at")
+  withdrawnAt      DateTime?         @map("withdrawn_at")
+  completedAt      DateTime?         @map("completed_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+
+  event         Event                      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  workerProfile WorkerProfile              @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+  attendance    EventAttendance?
+  statusHistory ApplicationStatusHistory[]
+
+  @@unique([eventId, workerProfileId])
+  @@index([eventId, status])
+  @@index([workerProfileId, status])
+  @@map("event_applications")
+}
+
+model EventAttendance {
+  id              String           @id @default(uuid()) @db.Uuid
+  eventId         String           @map("event_id") @db.Uuid
+  applicationId   String           @unique @map("application_id") @db.Uuid
+  workerProfileId String           @map("worker_profile_id") @db.Uuid
+  status          AttendanceStatus @default(UNMARKED)
+  notes           String?          @db.Text
+  markedByUserId  String?          @map("marked_by_user_id") @db.Uuid
+  markedAt        DateTime?        @map("marked_at")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  event         Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  application   EventApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  workerProfile WorkerProfile    @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+  markedByUser  User?            @relation("AttendanceMarker", fields: [markedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([eventId, workerProfileId])
+  @@index([eventId, status])
+  @@map("event_attendance")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  title     String           @db.VarChar(180)
+  body      String           @db.Text
+  data      Json?
+  isRead    Boolean          @default(false) @map("is_read")
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model DeviceToken {
+  id         String         @id @default(uuid()) @db.Uuid
+  userId     String         @map("user_id") @db.Uuid
+  token      String         @unique @db.VarChar(512)
+  platform   DevicePlatform
+  isActive   Boolean        @default(true) @map("is_active")
+  lastUsedAt DateTime       @default(now()) @map("last_used_at")
+  createdAt  DateTime       @default(now()) @map("created_at")
+  updatedAt  DateTime       @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isActive])
+  @@map("device_tokens")
+}
+
+model EventStatusHistory {
+  id              String       @id @default(uuid()) @db.Uuid
+  eventId         String       @map("event_id") @db.Uuid
+  fromStatus      EventStatus? @map("from_status")
+  toStatus        EventStatus  @map("to_status")
+  changedByUserId String?      @map("changed_by_user_id") @db.Uuid
+  reason          String?      @db.Text
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  event         Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  changedByUser User? @relation("EventStatusChanger", fields: [changedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([eventId, createdAt])
+  @@map("event_status_history")
+}
+
+model ApplicationStatusHistory {
+  id              String             @id @default(uuid()) @db.Uuid
+  applicationId   String             @map("application_id") @db.Uuid
+  fromStatus      ApplicationStatus? @map("from_status")
+  toStatus        ApplicationStatus  @map("to_status")
+  changedByUserId String?            @map("changed_by_user_id") @db.Uuid
+  reason          String?            @db.Text
+  createdAt       DateTime           @default(now()) @map("created_at")
+
+  application   EventApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  changedByUser User?            @relation("ApplicationStatusChanger", fields: [changedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, createdAt])
+  @@map("application_status_history")
+}
+
+model Report {
+  id               String           @id @default(uuid()) @db.Uuid
+  reporterUserId   String           @map("reporter_user_id") @db.Uuid
+  targetType       ReportTargetType @map("target_type")
+  targetUserId     String?          @map("target_user_id") @db.Uuid
+  targetEventId    String?          @map("target_event_id") @db.Uuid
+  reason           String           @db.VarChar(180)
+  details          String?          @db.Text
+  status           ReportStatus     @default(OPEN)
+  adminNotes       String?          @map("admin_notes") @db.Text
+  resolvedByUserId String?          @map("resolved_by_user_id") @db.Uuid
+  resolvedAt       DateTime?        @map("resolved_at")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  reporterUser   User   @relation("ReportSubmitter", fields: [reporterUserId], references: [id], onDelete: Cascade)
+  targetUser     User?  @relation("ReportTargetUser", fields: [targetUserId], references: [id], onDelete: SetNull)
+  targetEvent    Event? @relation("ReportTargetEvent", fields: [targetEventId], references: [id], onDelete: SetNull)
+  resolvedByUser User?  @relation("ReportResolver", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([reporterUserId])
+  @@map("reports")
+}
+
+model AccountSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  refreshTokenHash String    @map("refresh_token_hash") @db.VarChar(255)
+  deviceInfo       String?   @map("device_info") @db.VarChar(255)
+  ipAddress        String?   @map("ip_address") @db.VarChar(64)
+  expiresAt        DateTime  @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("account_sessions")
+}
+
+model OtpVerification {
+  id           String     @id @default(uuid()) @db.Uuid
+  mobileNumber String     @map("mobile_number") @db.VarChar(20)
+  purpose      OtpPurpose
+  otpHash      String     @map("otp_hash") @db.VarChar(255)
+  attempts     Int        @default(0)
+  maxAttempts  Int        @default(5) @map("max_attempts")
+  expiresAt    DateTime   @map("expires_at")
+  verifiedAt   DateTime?  @map("verified_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  @@index([mobileNumber, purpose, createdAt])
+  @@map("otp_verifications")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String   @db.VarChar(120)
+  entityType  String   @map("entity_type") @db.VarChar(80)
+  entityId    String?  @map("entity_id") @db.VarChar(80)
+  metadata    Json?
+  ipAddress   String?  @map("ip_address") @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  actorUser User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorUserId, createdAt])
+  @@map("audit_logs")
+}
+

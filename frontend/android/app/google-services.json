@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "103167482518",
+    "project_id": "cateringzy",
+    "storage_bucket": "cateringzy.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:103167482518:android:f3823edf2973d81e3040b7",
+        "android_client_info": {
+          "package_name": "com.cateringzy.cateringzy"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBZFPJTxNIWi9asBo_p5pl5oglOzKwB6MU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
+
