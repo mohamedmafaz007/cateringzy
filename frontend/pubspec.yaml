@@ -30,6 +30,8 @@ dependencies:
   flutter_native_splash: ^2.4.8
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
+  phone_numbers_parser: ^9.2.6
+  country_picker: ^2.0.28
 
 dev_dependencies:
   flutter_test:

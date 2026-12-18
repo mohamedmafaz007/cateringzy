@@ -34,6 +34,91 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
   );
 });
 
+class WhatsappCapabilities {
+  final bool enabled;
+  final bool smsFallbackAvailable;
+  final int pollIntervalSeconds;
+  final int challengeTtlSeconds;
+
+  const WhatsappCapabilities({
+    required this.enabled,
+    required this.smsFallbackAvailable,
+    required this.pollIntervalSeconds,
+    required this.challengeTtlSeconds,
+  });
+
+  factory WhatsappCapabilities.fromJson(Map<String, dynamic> json) {
+    return WhatsappCapabilities(
+      enabled: json['enabled'] == true,
+      smsFallbackAvailable: json['smsFallbackAvailable'] != false,
+      pollIntervalSeconds: (json['pollIntervalSeconds'] as num?)?.toInt() ?? 3,
+      challengeTtlSeconds: (json['challengeTtlSeconds'] as num?)?.toInt() ?? 600,
+    );
+  }
+}
+
+class WhatsappChallengeStart {
+  final String id;
+  final String statusToken;
+  final String pendingSessionId;
+  final String sessionToken;
+  final String phoneE164;
+  final String url;
+  final int expiresInSeconds;
+  final int pollIntervalSeconds;
+
+  const WhatsappChallengeStart({
+    required this.id,
+    required this.statusToken,
+    required this.pendingSessionId,
+    required this.sessionToken,
+    required this.phoneE164,
+    required this.url,
+    required this.expiresInSeconds,
+    required this.pollIntervalSeconds,
+  });
+
+  factory WhatsappChallengeStart.fromJson(Map<String, dynamic> json) {
+    return WhatsappChallengeStart(
+      id: json['id'].toString(),
+      statusToken: json['statusToken'].toString(),
+      pendingSessionId: json['pendingSessionId'].toString(),
+      sessionToken: json['sessionToken'].toString(),
+      phoneE164: json['phoneE164'].toString(),
+      url: json['url'].toString(),
+      expiresInSeconds: (json['expiresInSeconds'] as num?)?.toInt() ?? 600,
+      pollIntervalSeconds: (json['pollIntervalSeconds'] as num?)?.toInt() ?? 3,
+    );
+  }
+}
+
+class WhatsappChallengeStatus {
+  final String status; // pending | verified | consumed | expired
+  final int expiresInSeconds;
+  final String? hint; // sender_hidden | sender_mismatch | wrong_code | null
+  final bool fallbackAvailable;
+
+  const WhatsappChallengeStatus({
+    required this.status,
+    required this.expiresInSeconds,
+    this.hint,
+    this.fallbackAvailable = true,
+  });
+
+  bool get isVerified => status == 'verified' || status == 'consumed';
+  bool get isExpired => status == 'expired';
+  bool get isPending => status == 'pending';
+
+  factory WhatsappChallengeStatus.fromJson(Map<String, dynamic> json) {
+    return WhatsappChallengeStatus(
+      status: json['status']?.toString() ?? 'pending',
+      expiresInSeconds: (json['expiresInSeconds'] as num?)?.toInt() ?? 0,
+      hint: json['hint']?.toString(),
+      fallbackAvailable: json['fallbackAvailable'] != false,
+    );
+  }
+}
+
 class AuthRepository {
   final Dio dio;
   final TokenStorage tokenStorage;
@@ -182,15 +267,88 @@ class AuthRepository {
     }
   }
 
+  Future<WhatsappCapabilities> getWhatsappCapabilities() async {
+    try {
+      final res = await dio.get('/auth/whatsapp/config');
+      return WhatsappCapabilities.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw AppException.fromDioError(e);
+    }
+  }
+
+  Future<WhatsappChallengeStart> startWhatsappVerification({
+    required String mobileNumber,
+    String? countryCode,
+    required String purpose,
+    String? pendingSessionId,
+    bool consentAccepted = true,
+  }) async {
+    try {
+      final res = await dio.post('/auth/whatsapp/start', data: {
+        'mobileNumber': mobileNumber,
+        if (countryCode != null && countryCode.isNotEmpty) 'countryCode': countryCode,
+        'purpose': purpose,
+        if (pendingSessionId != null && pendingSessionId.isNotEmpty)
+          'pendingSessionId': pendingSessionId,
+        'consentAccepted': consentAccepted,
+      });
+      return WhatsappChallengeStart.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw AppException.fromDioError(e);
+    }
+  }
+
+  Future<WhatsappChallengeStatus> pollWhatsappVerificationStatus({
+    required String challengeId,
+    required String statusToken,
+  }) async {
+    try {
+      final res = await dio.get(
+        '/auth/whatsapp/status/$challengeId',
+        options: Options(headers: {'Authorization': 'Bearer $statusToken'}),
+      );
+      return WhatsappChallengeStatus.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw AppException.fromDioError(e);
+    }
+  }
+
+  Future<bool> completeWhatsappVerification({
+    required String challengeId,
+    required String sessionToken,
+  }) async {
+    try {
+      final res = await dio.post('/auth/whatsapp/complete', data: {
+        'challengeId': challengeId,
+        'sessionToken': sessionToken,
+      });
+      return res.data['data']['verified'] == true;
+    } on DioException catch (e) {
+      throw AppException.fromDioError(e);
+    }
+  }
+
   Future<void> resetPassword({
     required String mobileNumber,
-    required String otp,
+    String? otp,
+    String? whatsappChallengeId,
+    String? whatsappSessionToken,
     required String newPassword,
   }) async {
     try {
       await dio.post('/auth/reset-password', data: {
         'mobileNumber': mobileNumber,
-        'otp': otp,
+        if (otp != null && otp.isNotEmpty) 'otp': otp,
+        if (whatsappChallengeId != null && whatsappChallengeId.isNotEmpty)
+          'whatsappChallengeId': whatsappChallengeId,
+        if (whatsappSessionToken != null && whatsappSessionToken.isNotEmpty)
+          'whatsappSessionToken': whatsappSessionToken,
         'newPassword': newPassword,
       });
     } on DioException catch (e) {

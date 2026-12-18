@@ -13,6 +13,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   Max,
   MaxLength,
@@ -112,6 +113,23 @@ export class RegisterOwnerDto {
   @IsString()
   @Matches(/^[0-9]{6}$/, { message: 'OTP must be a 6-digit code' })
   otp?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Verified inbound WhatsApp challenge ID' })
+  @IsOptional()
+  @IsUUID()
+  whatsappChallengeId?: string;
+
+  @ApiPropertyOptional({ description: 'Originating session token for WhatsApp verification challenge' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  whatsappSessionToken?: string;
+
+  @ApiPropertyOptional({ example: 'IN', description: 'ISO country code from country picker' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z]{2}$/)
+  countryCode?: string;
 }
 
 export class RegisterWorkerDto {
@@ -240,6 +258,23 @@ export class RegisterWorkerDto {
   @IsString()
   @Matches(/^[0-9]{6}$/, { message: 'OTP must be a 6-digit code' })
   otp?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Verified inbound WhatsApp challenge ID' })
+  @IsOptional()
+  @IsUUID()
+  whatsappChallengeId?: string;
+
+  @ApiPropertyOptional({ description: 'Originating session token for WhatsApp verification challenge' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  whatsappSessionToken?: string;
+
+  @ApiPropertyOptional({ example: 'IN', description: 'ISO country code from country picker' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z]{2}$/)
+  countryCode?: string;
 }
 
 export class LoginDto {
@@ -287,10 +322,22 @@ export class ResetPasswordDto {
   @Matches(/^\+?[0-9]{8,15}$/)
   mobileNumber!: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
   @Matches(/^[0-9]{6}$/)
-  otp!: string;
+  otp?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  whatsappChallengeId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  whatsappSessionToken?: string;
 
   @ApiProperty({ minLength: 8 })
   @IsString()

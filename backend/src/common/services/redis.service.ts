@@ -78,6 +78,44 @@ export class RedisService implements OnModuleDestroy {
     this.memoryFallback.delete(key);
   }
 
+  /**
+   * Distributed fixed-window counter backed by Redis MULTI/INCR/EXPIRE, with
+   * an atomic single-process memory fallback when Redis is disabled.
+   */
+  async incrementRateLimit(
+    key: string,
+    windowSeconds: number,
+  ): Promise<{ count: number; resetInSeconds: number }> {
+    if (this.client && this.client.status === 'ready') {
+      try {
+        const res = await this.client.multi().incr(key).ttl(key).exec();
+        const count = Number(res?.[0]?.[1] ?? 1);
+        let ttl = Number(res?.[1]?.[1] ?? -1);
+        if (ttl < 0) {
+          await this.client.expire(key, windowSeconds);
+          ttl = windowSeconds;
+        }
+        return { count, resetInSeconds: ttl };
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const now = Date.now();
+    const existing = this.memoryFallback.get(key);
+    if (!existing || now > existing.expiresAt) {
+      this.memoryFallback.set(key, {
+        value: '1',
+        expiresAt: now + windowSeconds * 1000,
+      });
+      return { count: 1, resetInSeconds: windowSeconds };
+    }
+    const nextCount = (parseInt(existing.value, 10) || 0) + 1;
+    existing.value = String(nextCount);
+    const resetInSeconds = Math.max(1, Math.ceil((existing.expiresAt - now) / 1000));
+    return { count: nextCount, resetInSeconds };
+  }
+
   async onModuleDestroy() {
     if (this.client) {
       await this.client.quit().catch(() => undefined);

@@ -4,10 +4,25 @@ export default registerAs('app', () => ({
   nodeEnv: process.env.NODE_ENV || 'development',
   port: parseInt(process.env.PORT || '3000', 10),
   apiPrefix: process.env.API_PREFIX || 'api/v1',
+  trustProxy: process.env.TRUST_PROXY || 'false',
   corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:3000,http://localhost:8080')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
+  whatsapp: {
+    enabled: process.env.WHATSAPP_VERIFICATION_ENABLED === 'true',
+    businessNumber: (process.env.WA_BUSINESS_NUMBER || '').replace(/[^0-9]/g, ''),
+    wabaId: (process.env.WA_WABA_ID || '').trim(),
+    phoneNumberId: (process.env.WA_PHONE_NUMBER_ID || '').trim(),
+    appSecret: process.env.META_APP_SECRET || '',
+    verifyToken: process.env.WA_VERIFY_TOKEN || '',
+    challengeTtlSeconds: parseInt(process.env.WA_CHALLENGE_TTL_SECONDS || '600', 10),
+    retentionHours: parseInt(process.env.WA_RETENTION_HOURS || '24', 10),
+    startAccountLimit: parseInt(process.env.WA_START_ACCOUNT_LIMIT || '5', 10),
+    startPhoneLimit: parseInt(process.env.WA_START_PHONE_LIMIT || '5', 10),
+    startIpLimit: parseInt(process.env.WA_START_IP_LIMIT || '20', 10),
+    pollIpLimitPerMinute: parseInt(process.env.WA_POLL_LIMIT_PER_MIN || '60', 10),
+  },
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET || '',
     refreshSecret: process.env.JWT_REFRESH_SECRET || '',

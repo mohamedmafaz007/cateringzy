@@ -35,8 +35,8 @@ class AppConfig {
   /// Configurable API Base URL via `--dart-define=API_BASE_URL=...`
   /// Defaults per environment:
   /// - development: `http://127.0.0.1:3000/api/v1` (with automatic `10.0.2.2` probe on Android emulator)
-  /// - staging: `https://staging-api.cateringzy.com/api/v1`
-  /// - production: `https://api.cateringzy.com/api/v1`
+  /// - staging: `https://cateringzy-api.onrender.com/api/v1`
+  /// - production: `https://cateringzy-api.onrender.com/api/v1`
   static String get apiBaseUrl {
     if (_customBaseUrl.isNotEmpty) {
       return _customBaseUrl.endsWith('/')
@@ -45,9 +45,9 @@ class AppConfig {
     }
     switch (environment) {
       case AppEnvironment.production:
-        return 'https://api.cateringzy.com/api/v1';
+        return 'https://cateringzy-api.onrender.com/api/v1';
       case AppEnvironment.staging:
-        return 'https://staging-api.cateringzy.com/api/v1';
+        return 'https://cateringzy-api.onrender.com/api/v1';
       case AppEnvironment.development:
         return 'http://127.0.0.1:3000/api/v1';
     }

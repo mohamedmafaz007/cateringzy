@@ -12,6 +12,17 @@ void main() {
       expect(AppValidators.mobileNumber('+919876543210'), isNull);
     });
 
+    test('parses and normalizes E.164 phone numbers with libphonenumber', () {
+      expect(AppValidators.parsePhoneToE164('+91 98765-43210'), '+919876543210');
+      expect(
+        AppValidators.parsePhoneToE164('9876543210', isoCountryCode: 'IN'),
+        '+919876543210',
+      );
+      // Never guesses a country code without + prefix or explicit country selector
+      expect(AppValidators.parsePhoneToE164('9876543210'), isNull);
+      expect(AppValidators.parsePhoneToE164('12345', isoCountryCode: 'IN'), isNull);
+    });
+
     test('validates optional email', () {
       expect(AppValidators.optionalEmail(''), isNull);
       expect(AppValidators.optionalEmail('not-an-email'), isNotNull);

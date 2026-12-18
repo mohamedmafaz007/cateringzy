@@ -5,9 +5,11 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/l10n/app_l10n.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/app_text_field.dart';
+import '../../../core/widgets/international_phone_field.dart';
 import '../../../core/widgets/language_switcher.dart';
 import '../../../core/widgets/primary_button.dart';
 import '../../../data/repositories/auth_repository.dart';
+import '../widgets/mobile_verification_card.dart';
 
 class ForgotPasswordScreen extends ConsumerStatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -21,7 +23,10 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   final _mobileCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
   final _newPassCtrl = TextEditingController();
+  String _countryCode = 'IN';
   bool _otpSent = false;
+  bool _whatsappVerified = false;
+  WhatsappVerificationResult? _whatsappVerification;
   bool _busy = false;
   bool _obscurePassword = true;
 
@@ -34,15 +39,24 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   }
 
   Future<void> _sendOtp() async {
-    final err = AppValidators.mobileTr(context, _mobileCtrl.text);
+    final err = AppValidators.mobileTr(
+      context,
+      _mobileCtrl.text,
+      isoCountryCode: _countryCode,
+    );
     if (err != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
       return;
     }
+    final normalized = AppValidators.parsePhoneToE164(
+          _mobileCtrl.text.trim(),
+          isoCountryCode: _countryCode,
+        ) ??
+        _mobileCtrl.text.trim();
     setState(() => _busy = true);
     try {
       final res =
-          await ref.read(authRepositoryProvider).forgotPassword(_mobileCtrl.text.trim());
+          await ref.read(authRepositoryProvider).forgotPassword(normalized);
       if (!mounted) return;
       setState(() => _otpSent = true);
       final devCode = res['devOtpPreview'];
@@ -75,11 +89,18 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
 
   Future<void> _resetPassword() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    final normalized = AppValidators.parsePhoneToE164(
+          _mobileCtrl.text.trim(),
+          isoCountryCode: _countryCode,
+        ) ??
+        _mobileCtrl.text.trim();
     setState(() => _busy = true);
     try {
       await ref.read(authRepositoryProvider).resetPassword(
-            mobileNumber: _mobileCtrl.text.trim(),
-            otp: _otpCtrl.text.trim(),
+            mobileNumber: _whatsappVerification?.phoneE164 ?? normalized,
+            otp: _whatsappVerified ? null : _otpCtrl.text.trim(),
+            whatsappChallengeId: _whatsappVerification?.challengeId,
+            whatsappSessionToken: _whatsappVerification?.sessionToken,
             newPassword: _newPassCtrl.text,
           );
       if (!mounted) return;
@@ -173,37 +194,75 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        AppTextField(
+                        InternationalPhoneField(
                           controller: _mobileCtrl,
                           label: context.tr(
                             'Registered Mobile Number',
                             'பதிவுசெய்த மொபைல் எண்',
                           ),
-                          prefixIcon: Icons.phone_android_rounded,
-                          keyboardType: TextInputType.phone,
-                          validator: (v) => AppValidators.mobileTr(context, v),
+                          initialCountryCode: _countryCode,
+                          onCountryChanged: (code) {
+                            setState(() {
+                              _countryCode = code;
+                              _whatsappVerified = false;
+                              _whatsappVerification = null;
+                            });
+                          },
+                          onChanged: (_) {
+                            if (_whatsappVerified || _otpSent) {
+                              setState(() {
+                                _whatsappVerified = false;
+                                _whatsappVerification = null;
+                                _otpSent = false;
+                              });
+                            }
+                          },
                         ),
                         const SizedBox(height: 16),
-                        if (!_otpSent)
-                          PrimaryButton(
-                            label: context.tr('Send Reset OTP', 'OTP அனுப்புக'),
-                            isLoading: _busy,
-                            onPressed: _sendOtp,
-                          )
-                        else ...[
-                          AppTextField(
-                            controller: _otpCtrl,
-                            label: context.tr('6-Digit OTP', '6 இலக்க OTP'),
-                            prefixIcon: Icons.sms_outlined,
-                            keyboardType: TextInputType.number,
-                            validator: (v) => (v == null || v.trim().length != 6)
-                                ? context.tr(
-                                    'Enter 6-digit OTP',
-                                    '6 இலக்க OTP ஐ உள்ளிடவும்',
-                                  )
-                                : null,
+                        if (!_otpSent && !_whatsappVerified) ...[
+                          MobileVerificationCard(
+                            purpose: 'PASSWORD_RESET',
+                            getRawMobile: () => _mobileCtrl.text.trim(),
+                            getCountryCode: () => _countryCode,
+                            isVerified: _whatsappVerified,
+                            onWhatsappVerified: (res) {
+                              setState(() {
+                                _whatsappVerification = res;
+                                _whatsappVerified = true;
+                              });
+                            },
+                            onSmsOtpVerified: (code) {
+                              if (code != null) _otpCtrl.text = code;
+                              setState(() => _otpSent = true);
+                            },
                           ),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 10),
+                          TextButton.icon(
+                            onPressed: _busy ? null : _sendOtp,
+                            icon: const Icon(Icons.sms_outlined, size: 18),
+                            label: Text(
+                              context.tr(
+                                'Or Send Reset OTP via SMS',
+                                'அல்லது SMS வழியாக OTP அனுப்புக',
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          if (!_whatsappVerified) ...[
+                            AppTextField(
+                              controller: _otpCtrl,
+                              label: context.tr('6-Digit OTP', '6 இலக்க OTP'),
+                              prefixIcon: Icons.sms_outlined,
+                              keyboardType: TextInputType.number,
+                              validator: (v) => (v == null || v.trim().length != 6)
+                                  ? context.tr(
+                                      'Enter 6-digit OTP',
+                                      '6 இலக்க OTP ஐ உள்ளிடவும்',
+                                    )
+                                  : null,
+                            ),
+                            const SizedBox(height: 14),
+                          ],
                           AppTextField(
                             controller: _newPassCtrl,
                             label: context.tr(

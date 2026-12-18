@@ -10,12 +10,14 @@ import '../../../core/network/dio_client.dart';
 import '../../../core/utils/location_helper.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/app_text_field.dart';
+import '../../../core/widgets/international_phone_field.dart';
 import '../../../core/widgets/language_switcher.dart';
 import '../../../core/widgets/map_location_picker.dart';
 import '../../../core/widgets/primary_button.dart';
 import '../../../data/repositories/auth_repository.dart';
 import '../../../data/repositories/shared_repository.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/mobile_verification_card.dart';
 
 class OwnerRegisterScreen extends ConsumerStatefulWidget {
   const OwnerRegisterScreen({super.key});
@@ -35,12 +37,11 @@ class _OwnerRegisterScreenState extends ConsumerState<OwnerRegisterScreen> {
   final _cityCtrl = TextEditingController();
   final _stateCtrl = TextEditingController();
   final _postalCtrl = TextEditingController();
-  final _otpCtrl = TextEditingController();
 
+  String _countryCode = 'IN';
   bool _obscurePassword = true;
-  bool _otpSent = false;
   bool _otpVerified = false;
-  bool _sendingOtp = false;
+  WhatsappVerificationResult? _whatsappVerification;
   bool _fetchingGps = false;
   double? _lat;
   double? _lng;
@@ -57,7 +58,6 @@ class _OwnerRegisterScreenState extends ConsumerState<OwnerRegisterScreen> {
     _cityCtrl.dispose();
     _stateCtrl.dispose();
     _postalCtrl.dispose();
-    _otpCtrl.dispose();
     super.dispose();
   }
 
@@ -136,101 +136,31 @@ class _OwnerRegisterScreenState extends ConsumerState<OwnerRegisterScreen> {
     }
   }
 
-  Future<void> _sendOtp() async {
-    final mobileErr = AppValidators.mobileTr(context, _mobileCtrl.text);
-    if (mobileErr != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mobileErr)));
-      return;
-    }
-    setState(() => _sendingOtp = true);
-    try {
-      final res = await ref.read(authRepositoryProvider).sendOtp(
-            mobileNumber: _mobileCtrl.text.trim(),
-            purpose: 'REGISTER',
-          );
-      if (!mounted) return;
-      setState(() => _otpSent = true);
-      final devCode = res['devOtpPreview'];
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            devCode != null
-                ? context.tr(
-                    'OTP sent! Dev preview code: $devCode',
-                    'OTP அனுப்பப்பட்டது! (சோதனை குறியீடு: $devCode)',
-                  )
-                : context.tr(
-                    'OTP sent to ${_mobileCtrl.text.trim()}',
-                    '${_mobileCtrl.text.trim()} எண்ணுக்கு OTP அனுப்பப்பட்டது',
-                  ),
-          ),
-          backgroundColor: AppColors.primaryGreen,
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.error),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _sendingOtp = false);
-    }
-  }
-
-  Future<void> _verifyOtp() async {
-    if (_otpCtrl.text.trim().length != 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.tr('Please enter the 6-digit OTP', '6 இலக்க OTP ஐ உள்ளிடவும்'),
-          ),
-        ),
-      );
-      return;
-    }
-    try {
-      final ok = await ref.read(authRepositoryProvider).verifyOtp(
-            mobileNumber: _mobileCtrl.text.trim(),
-            purpose: 'REGISTER',
-            otp: _otpCtrl.text.trim(),
-          );
-      if (!mounted) return;
-      if (ok) {
-        setState(() => _otpVerified = true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              context.tr('Mobile number verified!', 'மொபைல் எண் சரிபார்க்கப்பட்டது!'),
-            ),
-            backgroundColor: AppColors.success,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.error),
-        );
-      }
-    }
-  }
-
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     FocusScope.of(context).unfocus();
 
+    final normalizedE164 = AppValidators.parsePhoneToE164(
+          _mobileCtrl.text.trim(),
+          isoCountryCode: _countryCode,
+        ) ??
+        _mobileCtrl.text.trim();
+
     final payload = <String, dynamic>{
       'fullName': _fullNameCtrl.text.trim(),
       'businessName': _businessNameCtrl.text.trim(),
-      'mobileNumber': _mobileCtrl.text.trim(),
+      'mobileNumber': _whatsappVerification?.phoneE164 ?? normalizedE164,
+      'countryCode': _countryCode,
       if (_emailCtrl.text.trim().isNotEmpty) 'email': _emailCtrl.text.trim(),
       'password': _passwordCtrl.text,
       'businessAddress': _addressCtrl.text.trim(),
       if (_cityCtrl.text.trim().isNotEmpty) 'city': _cityCtrl.text.trim(),
       if (_stateCtrl.text.trim().isNotEmpty) 'state': _stateCtrl.text.trim(),
       if (_postalCtrl.text.trim().isNotEmpty) 'postalCode': _postalCtrl.text.trim(),
-      if (_otpCtrl.text.trim().length == 6 && !_otpVerified) 'otp': _otpCtrl.text.trim(),
+      if (_whatsappVerification != null) ...{
+        'whatsappChallengeId': _whatsappVerification!.challengeId,
+        'whatsappSessionToken': _whatsappVerification!.sessionToken,
+      },
     };
 
     final ok = await ref.read(authProvider.notifier).registerOwner(payload);
@@ -388,19 +318,23 @@ class _OwnerRegisterScreenState extends ConsumerState<OwnerRegisterScreen> {
                           ),
                         ),
                         const SizedBox(height: 14),
-                        AppTextField(
+                        InternationalPhoneField(
                           controller: _mobileCtrl,
                           label: context.tr('Mobile Number *', 'மொபைல் எண் *'),
-                          hint: '+919876543210',
-                          prefixIcon: Icons.phone_android_rounded,
-                          keyboardType: TextInputType.phone,
-                          validator: (v) => AppValidators.mobileTr(context, v),
+                          hint: '9876543210',
+                          initialCountryCode: _countryCode,
+                          onCountryChanged: (code) {
+                            setState(() {
+                              _countryCode = code;
+                              _otpVerified = false;
+                              _whatsappVerification = null;
+                            });
+                          },
                           onChanged: (_) {
-                            if (_otpSent || _otpVerified) {
+                            if (_otpVerified || _whatsappVerification != null) {
                               setState(() {
-                                _otpSent = false;
                                 _otpVerified = false;
-                                _otpCtrl.clear();
+                                _whatsappVerification = null;
                               });
                             }
                           },
@@ -539,97 +473,23 @@ class _OwnerRegisterScreenState extends ConsumerState<OwnerRegisterScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: _otpVerified ? AppColors.successLight : AppColors.white,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: _otpVerified ? AppColors.success : AppColors.border,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            _otpVerified ? Icons.verified_rounded : Icons.sms_outlined,
-                            color:
-                                _otpVerified ? AppColors.success : AppColors.primaryGreen,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _otpVerified
-                                  ? context.tr(
-                                      'Mobile Number Verified',
-                                      'மொபைல் எண் சரிபார்க்கப்பட்டது',
-                                    )
-                                  : context.tr(
-                                      'Verify Mobile Number with OTP',
-                                      'OTP மூலம் மொபைல் எண்ணை சரிபார்க்கவும்',
-                                    ),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color:
-                                    _otpVerified ? AppColors.success : AppColors.textDark,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (!_otpVerified) ...[
-                        const SizedBox(height: 10),
-                        if (!_otpSent)
-                          PrimaryButton(
-                            label: context.tr('Send OTP', 'OTP அனுப்பு'),
-                            outlined: true,
-                            isLoading: _sendingOtp,
-                            icon: Icons.send_to_mobile_rounded,
-                            onPressed: _sendOtp,
-                          )
-                        else ...[
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: AppTextField(
-                                  controller: _otpCtrl,
-                                  label: context.tr(
-                                    'Enter 6-Digit OTP',
-                                    '6 இலக்க OTP உள்ளிடவும்',
-                                  ),
-                                  keyboardType: TextInputType.number,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              SizedBox(
-                                height: 52,
-                                child: ElevatedButton(
-                                  onPressed: _verifyOtp,
-                                  style: ElevatedButton.styleFrom(
-                                      minimumSize: const Size(104, 52)),
-                                  child: Text(
-                                    context.tr('Verify OTP', 'சரிபார்'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: _sendingOtp ? null : _sendOtp,
-                              child: Text(context.tr('Resend OTP', 'மீண்டும் அனுப்பு')),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ],
-                  ),
+                MobileVerificationCard(
+                  purpose: 'REGISTER',
+                  getRawMobile: () => _mobileCtrl.text.trim(),
+                  getCountryCode: () => _countryCode,
+                  isVerified: _otpVerified,
+                  onWhatsappVerified: (result) {
+                    setState(() {
+                      _whatsappVerification = result;
+                      _otpVerified = true;
+                    });
+                  },
+                  onSmsOtpVerified: (_) {
+                    setState(() {
+                      _whatsappVerification = null;
+                      _otpVerified = true;
+                    });
+                  },
                 ),
                 const SizedBox(height: 18),
                 PrimaryButton(

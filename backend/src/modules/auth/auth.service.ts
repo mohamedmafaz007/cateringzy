@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -18,11 +19,13 @@ import {
 } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
+import { CountryCode } from 'libphonenumber-js';
 import { v4 as uuidv4 } from 'uuid';
 import { AuditService } from '../../common/services/audit.service';
 import {
   calculateWorkerProfileCompletion,
   normalizeMobileNumber,
+  parseE164Phone,
 } from '../../common/utils/phone.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -35,6 +38,7 @@ import {
   ResetPasswordDto,
 } from './dto/auth.dto';
 import { OtpService } from './otp.service';
+import { WhatsappVerificationService } from './whatsapp-verification.service';
 
 @Injectable()
 export class AuthService {
@@ -44,6 +48,8 @@ export class AuthService {
     private readonly configService: ConfigService,
     private readonly otpService: OtpService,
     private readonly auditService: AuditService,
+    @Optional()
+    private readonly whatsappVerificationService?: WhatsappVerificationService,
   ) {}
 
   async sendOtp(mobileNumber: string, purpose: OtpPurpose) {
@@ -77,25 +83,32 @@ export class AuthService {
   }
 
   async registerOwner(dto: RegisterOwnerDto, ipAddress?: string) {
-    const mobileNumber = normalizeMobileNumber(dto.mobileNumber);
+    const mobileNumber = this.resolveRegistrationPhone(dto.mobileNumber, dto.countryCode);
     const email = dto.email?.trim().toLowerCase() || null;
+    const usingWhatsapp = Boolean(dto.whatsappChallengeId || dto.whatsappSessionToken);
+
+    if (usingWhatsapp && (!dto.whatsappChallengeId || !dto.whatsappSessionToken)) {
+      throw new BadRequestException('Incomplete WhatsApp verification session credentials');
+    }
 
     await this.ensureUniqueCredentials(mobileNumber, email);
 
-    let isMobileVerified = false;
-    if (dto.otp) {
-      await this.otpService.verifyOtp(mobileNumber, OtpPurpose.REGISTER, dto.otp, true);
-      isMobileVerified = true;
-    } else {
-      // Also check if user verified OTP just before submitting registration
-      const recentVerified = await this.prisma.otpVerification.findFirst({
-        where: {
-          mobileNumber,
-          purpose: OtpPurpose.REGISTER,
-          verifiedAt: { gte: new Date(Date.now() - 30 * 60 * 1000) },
-        },
-      });
-      isMobileVerified = Boolean(recentVerified);
+    let isMobileVerified = usingWhatsapp;
+    if (!usingWhatsapp) {
+      if (dto.otp) {
+        await this.otpService.verifyOtp(mobileNumber, OtpPurpose.REGISTER, dto.otp, true);
+        isMobileVerified = true;
+      } else {
+        // Also check if user verified OTP just before submitting registration
+        const recentVerified = await this.prisma.otpVerification.findFirst({
+          where: {
+            mobileNumber,
+            purpose: OtpPurpose.REGISTER,
+            verifiedAt: { gte: new Date(Date.now() - 30 * 60 * 1000) },
+          },
+        });
+        isMobileVerified = Boolean(recentVerified);
+      }
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
@@ -112,6 +125,19 @@ export class AuthService {
           lastLoginAt: new Date(),
         },
       });
+
+      if (usingWhatsapp && dto.whatsappChallengeId && dto.whatsappSessionToken) {
+        if (!this.whatsappVerificationService) {
+          throw new BadRequestException('WhatsApp verification service is unavailable');
+        }
+        await this.whatsappVerificationService.consumeVerifiedChallengeTx(tx, {
+          challengeId: dto.whatsappChallengeId,
+          sessionToken: dto.whatsappSessionToken,
+          purpose: OtpPurpose.REGISTER,
+          expectedPhoneE164: mobileNumber,
+          consumedByUserId: user.id,
+        });
+      }
 
       const ownerProfile = await tx.ownerProfile.create({
         data: {
@@ -152,24 +178,31 @@ export class AuthService {
   }
 
   async registerWorker(dto: RegisterWorkerDto, ipAddress?: string) {
-    const mobileNumber = normalizeMobileNumber(dto.mobileNumber);
+    const mobileNumber = this.resolveRegistrationPhone(dto.mobileNumber, dto.countryCode);
     const email = dto.email?.trim().toLowerCase() || null;
+    const usingWhatsapp = Boolean(dto.whatsappChallengeId || dto.whatsappSessionToken);
+
+    if (usingWhatsapp && (!dto.whatsappChallengeId || !dto.whatsappSessionToken)) {
+      throw new BadRequestException('Incomplete WhatsApp verification session credentials');
+    }
 
     await this.ensureUniqueCredentials(mobileNumber, email);
 
-    let isMobileVerified = false;
-    if (dto.otp) {
-      await this.otpService.verifyOtp(mobileNumber, OtpPurpose.REGISTER, dto.otp, true);
-      isMobileVerified = true;
-    } else {
-      const recentVerified = await this.prisma.otpVerification.findFirst({
-        where: {
-          mobileNumber,
-          purpose: OtpPurpose.REGISTER,
-          verifiedAt: { gte: new Date(Date.now() - 30 * 60 * 1000) },
-        },
-      });
-      isMobileVerified = Boolean(recentVerified);
+    let isMobileVerified = usingWhatsapp;
+    if (!usingWhatsapp) {
+      if (dto.otp) {
+        await this.otpService.verifyOtp(mobileNumber, OtpPurpose.REGISTER, dto.otp, true);
+        isMobileVerified = true;
+      } else {
+        const recentVerified = await this.prisma.otpVerification.findFirst({
+          where: {
+            mobileNumber,
+            purpose: OtpPurpose.REGISTER,
+            verifiedAt: { gte: new Date(Date.now() - 30 * 60 * 1000) },
+          },
+        });
+        isMobileVerified = Boolean(recentVerified);
+      }
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
@@ -227,6 +260,19 @@ export class AuthService {
           lastLoginAt: new Date(),
         },
       });
+
+      if (usingWhatsapp && dto.whatsappChallengeId && dto.whatsappSessionToken) {
+        if (!this.whatsappVerificationService) {
+          throw new BadRequestException('WhatsApp verification service is unavailable');
+        }
+        await this.whatsappVerificationService.consumeVerifiedChallengeTx(tx, {
+          challengeId: dto.whatsappChallengeId,
+          sessionToken: dto.whatsappSessionToken,
+          purpose: OtpPurpose.REGISTER,
+          expectedPhoneE164: mobileNumber,
+          consumedByUserId: user.id,
+        });
+      }
 
       const workerProfile = await tx.workerProfile.create({
         data: {
@@ -493,7 +539,15 @@ export class AuthService {
 
   async resetPassword(dto: ResetPasswordDto, ipAddress?: string) {
     const mobileNumber = normalizeMobileNumber(dto.mobileNumber);
-    await this.otpService.verifyOtp(mobileNumber, OtpPurpose.PASSWORD_RESET, dto.otp, true);
+    const usingWhatsapp = Boolean(dto.whatsappChallengeId && dto.whatsappSessionToken);
+
+    if (!usingWhatsapp && !dto.otp) {
+      throw new BadRequestException('Provide either an OTP code or a verified WhatsApp session');
+    }
+
+    if (!usingWhatsapp && dto.otp) {
+      await this.otpService.verifyOtp(mobileNumber, OtpPurpose.PASSWORD_RESET, dto.otp, true);
+    }
 
     const user = await this.prisma.user.findUnique({ where: { mobileNumber } });
     if (!user || user.deletedAt) {
@@ -501,16 +555,29 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(dto.newPassword, 12);
-    await this.prisma.$transaction([
-      this.prisma.user.update({
+    await this.prisma.$transaction(async (tx) => {
+      if (usingWhatsapp && dto.whatsappChallengeId && dto.whatsappSessionToken) {
+        if (!this.whatsappVerificationService) {
+          throw new BadRequestException('WhatsApp verification service is unavailable');
+        }
+        await this.whatsappVerificationService.consumeVerifiedChallengeTx(tx, {
+          challengeId: dto.whatsappChallengeId,
+          sessionToken: dto.whatsappSessionToken,
+          purpose: OtpPurpose.PASSWORD_RESET,
+          expectedPhoneE164: mobileNumber,
+          consumedByUserId: user.id,
+        });
+      }
+
+      await tx.user.update({
         where: { id: user.id },
         data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
-      }),
-      this.prisma.accountSession.updateMany({
+      });
+      await tx.accountSession.updateMany({
         where: { userId: user.id, revokedAt: null },
         data: { revokedAt: new Date() },
-      }),
-    ]);
+      });
+    });
 
     await this.auditService.log({
       actorUserId: user.id,
@@ -598,6 +665,20 @@ export class AuthService {
     });
 
     return { deactivated: true };
+  }
+
+  private resolveRegistrationPhone(raw: string, countryCode?: string): string {
+    if (countryCode || raw.trim().startsWith('+')) {
+      const parsed = parseE164Phone(
+        raw,
+        countryCode?.toUpperCase() as CountryCode | undefined,
+      );
+      if (!parsed) {
+        throw new BadRequestException('Enter a valid international phone number');
+      }
+      return parsed.e164;
+    }
+    return normalizeMobileNumber(raw);
   }
 
   private async ensureUniqueCredentials(mobileNumber: string, email: string | null) {

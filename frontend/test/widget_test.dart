@@ -16,6 +16,7 @@ import 'package:cateringzy/features/authentication/screens/login_screen.dart';
 import 'package:cateringzy/features/authentication/screens/owner_register_screen.dart';
 import 'package:cateringzy/features/authentication/screens/welcome_role_screen.dart';
 import 'package:cateringzy/features/authentication/screens/worker_register_screen.dart';
+import 'package:cateringzy/features/authentication/widgets/mobile_verification_card.dart';
 import 'package:cateringzy/features/notifications/notifications_screen.dart';
 import 'package:cateringzy/features/owner/applications/event_applications_screen.dart';
 import 'package:cateringzy/features/owner/attendance/event_attendance_screen.dart';
@@ -668,10 +669,157 @@ void main() {
     expect(find.text('Rejected (2)'), findsOneWidget);
     expect(find.text('Rejected: 2'), findsOneWidget);
   });
+
+  testWidgets('WorkerRegisterScreen Verify via WhatsApp launches wa.me URL and unlocks signup',
+      (tester) async {
+    Uri? launchedUri;
+    MobileVerificationCard.debugOverrideUrlLauncher = (uri) async {
+      launchedUri = uri;
+      return true;
+    };
+    addTearDown(() => MobileVerificationCard.debugOverrideUrlLauncher = null);
+
+    final fakeAuth = _FakeAuthRepository(whatsappPollStatus: 'verified');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authProvider.overrideWith((ref) => _FakeAuthNotifier()),
+          authRepositoryProvider.overrideWithValue(fakeAuth),
+          sharedRepositoryProvider.overrideWithValue(_FakeSharedRepository()),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const WorkerRegisterScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final mainScroll = find.byType(Scrollable).first;
+    final createBtnFinder = find.widgetWithText(ElevatedButton, 'Create Worker Account');
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Mobile Number *'),
+      '9811122233',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Verify via WhatsApp'),
+      300,
+      scrollable: mainScroll,
+    );
+    await tester.tap(find.text('Verify via WhatsApp'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(launchedUri, isNotNull);
+    expect(launchedUri!.host, 'wa.me');
+    expect(launchedUri!.queryParameters['text'], startsWith('VERIFY '));
+    await tester.scrollUntilVisible(
+      find.text('Check Status'),
+      200,
+      scrollable: mainScroll,
+    );
+    expect(find.text('Check Status'), findsOneWidget);
+
+    await tester.tap(find.text('Check Status'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mobile Number Verified via WhatsApp'), findsOneWidget);
+    await tester.scrollUntilVisible(createBtnFinder, 300, scrollable: mainScroll);
+    expect(tester.widget<ElevatedButton>(createBtnFinder).onPressed, isNotNull);
+  });
+
+  testWidgets('MobileVerificationCard surfaces SMS fallback prompt when sender phone is hidden',
+      (tester) async {
+    MobileVerificationCard.debugOverrideUrlLauncher = (_) async => true;
+    addTearDown(() => MobileVerificationCard.debugOverrideUrlLauncher = null);
+
+    final fakeAuth = _FakeAuthRepository(
+      whatsappPollStatus: 'pending',
+      whatsappHint: 'sender_hidden',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(fakeAuth),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: MobileVerificationCard(
+                purpose: 'REGISTER',
+                getRawMobile: () => '9876543210',
+                getCountryCode: () => 'IN',
+                isVerified: false,
+                onWhatsappVerified: (_) {},
+                onSmsOtpVerified: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Verify via WhatsApp'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.tap(find.text('Check Status'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      find.textContaining('WhatsApp did not share your phone number'),
+      findsOneWidget,
+    );
+    expect(find.text('Use SMS OTP Fallback'), findsOneWidget);
+  });
 }
 
 class _FakeAuthRepository extends AuthRepository {
-  _FakeAuthRepository() : super(dio: Dio(), tokenStorage: TokenStorage());
+  final String whatsappPollStatus;
+  final String? whatsappHint;
+
+  _FakeAuthRepository({
+    this.whatsappPollStatus = 'pending',
+    this.whatsappHint,
+  }) : super(dio: Dio(), tokenStorage: TokenStorage());
+
+  @override
+  Future<WhatsappChallengeStart> startWhatsappVerification({
+    required String mobileNumber,
+    String? countryCode,
+    required String purpose,
+    String? pendingSessionId,
+    bool consentAccepted = true,
+  }) async =>
+      WhatsappChallengeStart(
+        id: 'wa-ch-1',
+        statusToken: 'status-secret-1',
+        pendingSessionId: pendingSessionId ?? 'ps-1',
+        sessionToken: 'session-secret-1',
+        phoneE164: mobileNumber,
+        url: 'https://wa.me/15550001111?text=VERIFY%200123456789abcdef0123456789abcdef',
+        expiresInSeconds: 600,
+        pollIntervalSeconds: 30,
+      );
+
+  @override
+  Future<WhatsappChallengeStatus> pollWhatsappVerificationStatus({
+    required String challengeId,
+    required String statusToken,
+  }) async =>
+      WhatsappChallengeStatus(
+        status: whatsappPollStatus,
+        expiresInSeconds: 590,
+        hint: whatsappHint,
+        fallbackAvailable: true,
+      );
 
   @override
   Future<Map<String, dynamic>> sendOtp({

@@ -26,11 +26,12 @@ class DioClient {
       !AppConfig.hasCustomBaseUrl;
 
   DioClient({required this.storage}) {
+    final isRemoteTarget = !_canAutoProbeAndroidDevHost;
     dio = Dio(
       BaseOptions(
         baseUrl: AppConfig.apiBaseUrl,
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 25),
+        connectTimeout: Duration(seconds: isRemoteTarget ? 60 : 15),
+        receiveTimeout: Duration(seconds: isRemoteTarget ? 65 : 25),
         headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
       ),
     );

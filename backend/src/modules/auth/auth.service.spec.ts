@@ -7,6 +7,7 @@ import { AuditService } from '../../common/services/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthService } from './auth.service';
 import { OtpService } from './otp.service';
+import { WhatsappVerificationService } from './whatsapp-verification.service';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -25,6 +26,7 @@ describe('AuthService', () => {
     $transaction: jest.Mock;
   };
   let otpService: { sendOtp: jest.Mock; verifyOtp: jest.Mock };
+  let whatsappService: { consumeVerifiedChallengeTx: jest.Mock };
   let jwtService: JwtService;
 
   beforeEach(() => {
@@ -51,6 +53,9 @@ describe('AuthService', () => {
       sendOtp: jest.fn().mockResolvedValue({ otpId: 'otp-1', expiresInMinutes: 10 }),
       verifyOtp: jest.fn().mockResolvedValue(true),
     };
+    whatsappService = {
+      consumeVerifiedChallengeTx: jest.fn().mockResolvedValue({ id: 'wa-ch-1' }),
+    };
     const configService = {
       get: jest.fn((key: string) => {
         const map: Record<string, string | number> = {
@@ -72,6 +77,7 @@ describe('AuthService', () => {
       configService,
       otpService as unknown as OtpService,
       auditService,
+      whatsappService as unknown as WhatsappVerificationService,
     );
   });
 
@@ -245,5 +251,49 @@ describe('AuthService', () => {
     const res = await service.sendOtp('+91 98765-43210', OtpPurpose.REGISTER);
     expect(otpService.sendOtp).toHaveBeenCalledWith('+919876543210', OtpPurpose.REGISTER);
     expect(res.otpId).toBe('otp-1');
+  });
+
+  it('consumes bound WhatsApp verification challenge atomically on owner signup', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockResolvedValue({
+      id: 'user-wa-1',
+      role: UserRole.OWNER,
+      mobileNumber: '+919876543210',
+      email: null,
+      isMobileVerified: true,
+      status: AccountStatus.ACTIVE,
+    });
+    prisma.ownerProfile.create.mockResolvedValue({
+      id: 'owner-wa-1',
+      userId: 'user-wa-1',
+      fullName: 'Meera',
+      businessName: 'Sri Annapoorna Caterers',
+      businessAddress: 'Anna Nagar, Madurai',
+    });
+    prisma.accountSession.create.mockResolvedValue({ id: 'sess-wa-1' });
+
+    const res = await service.registerOwner({
+      fullName: 'Meera',
+      businessName: 'Sri Annapoorna Caterers',
+      mobileNumber: '9876543210',
+      countryCode: 'IN',
+      password: 'Password123!',
+      businessAddress: 'Anna Nagar, Madurai',
+      whatsappChallengeId: '11111111-1111-4111-8111-111111111111',
+      whatsappSessionToken: 'session-token-123',
+    });
+
+    expect(whatsappService.consumeVerifiedChallengeTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        challengeId: '11111111-1111-4111-8111-111111111111',
+        sessionToken: 'session-token-123',
+        purpose: OtpPurpose.REGISTER,
+        expectedPhoneE164: '+919876543210',
+        consumedByUserId: 'user-wa-1',
+      }),
+    );
+    expect(res.user.isMobileVerified).toBe(true);
+    expect(res.user.mobileNumber).toBe('+919876543210');
   });
 });

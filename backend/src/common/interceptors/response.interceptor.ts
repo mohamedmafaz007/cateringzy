@@ -6,7 +6,7 @@ import { map } from 'rxjs/operators';
 export class ResponseInterceptor<T> implements NestInterceptor<T, unknown> {
   intercept(context: ExecutionContext, next: CallHandler<T>): Observable<unknown> {
     const request = context.switchToHttp().getRequest();
-    if (request.url?.includes('/health')) {
+    if (request.url?.includes('/health') || request.url?.startsWith('/webhook/whatsapp')) {
       return next.handle();
     }
 
