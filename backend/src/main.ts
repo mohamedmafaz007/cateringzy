@@ -50,6 +50,7 @@ async function bootstrap() {
     exclude: [
       { path: 'webhook/whatsapp', method: RequestMethod.GET },
       { path: 'webhook/whatsapp', method: RequestMethod.POST },
+      { path: 'privacy-policy', method: RequestMethod.GET },
     ],
   });
 
