@@ -229,7 +229,7 @@ class _WorkerRegisterScreenState extends ConsumerState<WorkerRegisterScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: Text(context.tr('Catering Worker Registration', 'பணியாளர் பதிவு')),
+        title: Text(context.tr('Worker Registration', 'பணியாளர் பதிவு')),
         actions: const [
           Padding(
             padding: EdgeInsets.only(right: 12),
@@ -624,24 +624,23 @@ class _WorkerRegisterScreenState extends ConsumerState<WorkerRegisterScreen> {
                           }).toList(),
                         ),
                         const SizedBox(height: 16),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: AppTextField(
-                                controller: _emergencyNameCtrl,
-                                label: context.tr('Emergency Name', 'அவசரத் தொடர்பு பெயர்'),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: AppTextField(
-                                controller: _emergencyPhoneCtrl,
-                                label: context.tr('Emergency Phone', 'அவசர எண்'),
-                                keyboardType: TextInputType.phone,
-                              ),
-                            ),
-                          ],
+                        AppTextField(
+                          controller: _emergencyNameCtrl,
+                          label: context.tr(
+                            'Emergency Contact Name (Optional)',
+                            'அவசரத் தொடர்பு பெயர் (விருப்பம்)',
+                          ),
+                          prefixIcon: Icons.person_pin_outlined,
+                        ),
+                        const SizedBox(height: 14),
+                        AppTextField(
+                          controller: _emergencyPhoneCtrl,
+                          label: context.tr(
+                            'Emergency Contact Phone (Optional)',
+                            'அவசரத் தொடர்பு எண் (விருப்பம்)',
+                          ),
+                          prefixIcon: Icons.phone_outlined,
+                          keyboardType: TextInputType.phone,
                         ),
                       ],
                     ),

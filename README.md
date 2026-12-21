@@ -74,3 +74,40 @@ flutter pub get
 flutter analyze
 flutter test
 ```
+
+---
+
+## Super Admin Web Portal (`admin/`)
+
+Cateringzy includes a dedicated **single-tier `ADMIN`** Next.js (App Router) + TypeScript + Tailwind CSS web portal at `d:\cateringzy\admin`, strictly isolated from the Owner/Worker mobile APK.
+
+### Features
+- **Executive Dashboard:** Live KPIs, period growth deltas, Recharts signup/application trends, category supply vs demand balance, verification channel split, wage insights (`PER_DAY` / `PER_SHIFT` / `PER_HOUR` — stats only, no payment gateway), top cities, and attention banners.
+- **Marketplace Management:** Searchable/filterable tables and deep inspectors for **Owners**, **Workers**, **Events**, **Applications**, **Attendance** (incl. overdue unmarked past events), and **Master Categories CRUD**.
+- **Privacy & Auditability:** Phone numbers are masked by default in list tables; revealing full contact info calls an audited endpoint (`POST /api/v1/admin/users/:id/reveal-contact`). All destructive actions require a mandatory audit reason (`>= 3` chars).
+- **Trust & Operations:** Safety Reports resolution (with optional atomic user suspension / event cancellation), redacted WhatsApp/Webhook/OTP monitoring, Notification history + targeted broadcasts with dry-run preview + 1-hour reminder sweep trigger, FCM token pruning, active Sessions & locked accounts, immutable Audit Log JSON explorer, System Health, and formula-safe CSV exports.
+- **Bilingual Shell:** Optional English / Tamil (`EN / தமிழ்`) toggle in the top header.
+
+### Bootstrapping an Admin Account
+Set these environment variables when running `npx prisma db seed` (never commit real passwords):
+```env
+SEED_ADMIN_MOBILE=+91XXXXXXXXXX
+SEED_ADMIN_PASSWORD=your-strong-password
+SEED_ADMIN_EMAIL=admin@cateringzy.com
+```
+
+### Running Locally
+```powershell
+cd d:\cateringzy\admin
+copy .env.example .env.local
+# Edit .env.local -> NEXT_PUBLIC_API_BASE_URL=https://cateringzy-api.onrender.com/api/v1 (or http://localhost:3000/api/v1)
+npm install
+npm run dev
+# Opens on http://localhost:3001
+```
+
+### Production Deployment & CORS
+1. Push the repository changes so Render redeploys the backend with the expanded `/api/v1/admin/*` endpoints.
+2. Deploy `admin/` on **Vercel** or **Render** (Docker using [admin/Dockerfile](admin/Dockerfile)), setting `NEXT_PUBLIC_API_BASE_URL=https://cateringzy-api.onrender.com/api/v1`.
+3. Add the deployed Admin Portal origin (and `http://localhost:3001` for local dev) to **`CORS_ORIGINS`** in Render's backend environment variables.
+4. For Docker Compose locally, run `docker compose --profile admin up --build -d`.

@@ -6,10 +6,13 @@ import { map } from 'rxjs/operators';
 export class ResponseInterceptor<T> implements NestInterceptor<T, unknown> {
   intercept(context: ExecutionContext, next: CallHandler<T>): Observable<unknown> {
     const request = context.switchToHttp().getRequest();
+    const urlPath = (request.url || '').split('?')[0];
     if (
-      request.url?.includes('/health') ||
-      request.url?.startsWith('/webhook/whatsapp') ||
-      request.url?.startsWith('/privacy-policy')
+      urlPath.endsWith('/api/v1/health') ||
+      urlPath === '/health' ||
+      urlPath.startsWith('/webhook/whatsapp') ||
+      urlPath.startsWith('/privacy-policy') ||
+      urlPath.includes('/admin/exports/')
     ) {
       return next.handle();
     }

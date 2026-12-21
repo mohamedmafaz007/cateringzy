@@ -55,6 +55,7 @@ class _MobileVerificationCardState extends ConsumerState<MobileVerificationCard>
     with WidgetsBindingObserver {
   final _otpCtrl = TextEditingController();
 
+  bool _whatsappEnabled = true;
   bool _startingWhatsapp = false;
   bool _sendingOtp = false;
   bool _verifyingOtp = false;
@@ -76,6 +77,22 @@ class _MobileVerificationCardState extends ConsumerState<MobileVerificationCard>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _checkWhatsappAvailability();
+  }
+
+  Future<void> _checkWhatsappAvailability() async {
+    try {
+      final caps = await ref.read(authRepositoryProvider).getWhatsappCapabilities();
+      if (!mounted) return;
+      if (!caps.enabled) {
+        setState(() {
+          _whatsappEnabled = false;
+          _showSmsFallback = true;
+        });
+      }
+    } catch (_) {
+      // Keep default UI visible on transient network errors or test fakes.
+    }
   }
 
   @override
@@ -182,8 +199,16 @@ class _MobileVerificationCardState extends ConsumerState<MobileVerificationCard>
       await _openWhatsappUrl(challenge.url);
     } catch (e) {
       if (!mounted) return;
+      final message = e.toString();
+      final isDisabledOnServer =
+          message.toLowerCase().contains('not enabled on this server');
       setState(() {
-        _whatsappError = e.toString();
+        if (isDisabledOnServer) {
+          _whatsappEnabled = false;
+          _whatsappError = null;
+        } else {
+          _whatsappError = message;
+        }
         _showSmsFallback = true;
       });
     } finally {
@@ -452,10 +477,15 @@ class _MobileVerificationCardState extends ConsumerState<MobileVerificationCard>
           if (!verified) ...[
             const SizedBox(height: 8),
             Text(
-              context.tr(
-                'Recommended: Verify via WhatsApp by sending a one-time code to our official WhatsApp number (no outbound reply sent), or use SMS OTP.',
-                'பரிந்துரை: எங்கள் அதிகாரப்பூர்வ WhatsApp எண்ணுக்கு ஒருமுறை குறியீட்டை அனுப்பி சரிபார்க்கவும் அல்லது SMS OTP பயன்படுத்தவும்.',
-              ),
+              _whatsappEnabled
+                  ? context.tr(
+                      'Recommended: Verify via WhatsApp by sending a one-time code to our official WhatsApp number (no outbound reply sent), or use SMS OTP.',
+                      'பரிந்துரை: எங்கள் அதிகாரப்பூர்வ WhatsApp எண்ணுக்கு ஒருமுறை குறியீட்டை அனுப்பி சரிபார்க்கவும் அல்லது SMS OTP பயன்படுத்தவும்.',
+                    )
+                  : context.tr(
+                      'Verify your mobile number using a 6-digit SMS OTP code below.',
+                      'கீழே உள்ள 6 இலக்க SMS OTP மூலம் உங்கள் மொபைல் எண்ணை சரிபார்க்கவும்.',
+                    ),
               style: const TextStyle(
                 fontSize: 12,
                 color: AppColors.textMuted,
@@ -463,7 +493,38 @@ class _MobileVerificationCardState extends ConsumerState<MobileVerificationCard>
               ),
             ),
             const SizedBox(height: 12),
-            if (_activeChallenge == null || _expired) ...[
+            if (!_whatsappEnabled) ...[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceVariant,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.info_outline_rounded,
+                      size: 16,
+                      color: AppColors.textMuted,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        context.tr(
+                          'WhatsApp verification is unavailable on this server. Use SMS OTP below.',
+                          'இந்தச் சேவையகத்தில் WhatsApp சரிபார்ப்பு இயக்கப்படவில்லை. கீழே SMS OTP பயன்படுத்தவும்.',
+                        ),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ] else if (_activeChallenge == null || _expired) ...[
               if (_expired)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
@@ -612,10 +673,10 @@ class _MobileVerificationCardState extends ConsumerState<MobileVerificationCard>
               ),
             ],
             const SizedBox(height: 10),
-            const Divider(height: 16),
+            if (_whatsappEnabled) const Divider(height: 16),
             if (!_otpSent) ...[
               PrimaryButton(
-                label: _showSmsFallback
+                label: (_showSmsFallback && _whatsappEnabled)
                     ? context.tr('Use SMS OTP Fallback', 'SMS OTP மாற்று முறை')
                     : context.tr('Send OTP', 'OTP அனுப்பு'),
                 outlined: true,

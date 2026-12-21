@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/config/app_config.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/token_storage.dart';
@@ -206,44 +207,66 @@ class AuthRepository {
       return const SessionRestoreResult(status: SessionRestoreStatus.unauthenticated);
     }
 
-    try {
-      final res = await dio
-          .get('/users/me')
-          .timeout(const Duration(seconds: 12));
-      final user = UserModel.fromJson(res.data['data'] as Map<String, dynamic>);
-      return SessionRestoreResult(
-        status: SessionRestoreStatus.authenticated,
-        user: user,
-        previousRole: user.role,
-      );
-    } on DioException catch (e) {
-      final statusCode = e.response?.statusCode;
-      if (statusCode == 401 || statusCode == 403) {
-        await tokenStorage.clear();
+    final isRemote = AppConfig.environment != AppEnvironment.development ||
+        AppConfig.hasCustomBaseUrl ||
+        dio.options.baseUrl.startsWith('https://');
+    final requestTimeout = Duration(seconds: isRemote ? 75 : 15);
+    final maxAttempts = isRemote ? 2 : 1;
+
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        final res = await dio.get('/users/me').timeout(requestTimeout);
+        final user = UserModel.fromJson(res.data['data'] as Map<String, dynamic>);
         return SessionRestoreResult(
-          status: SessionRestoreStatus.sessionExpired,
+          status: SessionRestoreStatus.authenticated,
+          user: user,
+          previousRole: user.role,
+        );
+      } on DioException catch (e) {
+        final statusCode = e.response?.statusCode;
+        if (statusCode == 401 || statusCode == 403) {
+          await tokenStorage.clear();
+          return SessionRestoreResult(
+            status: SessionRestoreStatus.sessionExpired,
+            previousRole: savedRole,
+            errorMessage: 'Session expired. Please sign in again.',
+          );
+        }
+        final isTransientWakeError = statusCode == 502 ||
+            statusCode == 503 ||
+            statusCode == 504 ||
+            e.type == DioExceptionType.connectionError;
+        if (attempt < maxAttempts && isTransientWakeError) {
+          await Future<void>.delayed(const Duration(seconds: 3));
+          continue;
+        }
+        return SessionRestoreResult(
+          status: SessionRestoreStatus.networkError,
           previousRole: savedRole,
-          errorMessage: 'Session expired. Please sign in again.',
+          errorMessage: AppException.fromDioError(e).message,
+        );
+      } on TimeoutException {
+        return SessionRestoreResult(
+          status: SessionRestoreStatus.networkError,
+          previousRole: savedRole,
+          errorMessage: isRemote
+              ? 'Server is taking longer than usual to wake up. Please tap Retry.'
+              : 'Connection timed out while checking your session.',
+        );
+      } catch (e) {
+        return SessionRestoreResult(
+          status: SessionRestoreStatus.networkError,
+          previousRole: savedRole,
+          errorMessage: e.toString(),
         );
       }
-      return SessionRestoreResult(
-        status: SessionRestoreStatus.networkError,
-        previousRole: savedRole,
-        errorMessage: AppException.fromDioError(e).message,
-      );
-    } on TimeoutException {
-      return SessionRestoreResult(
-        status: SessionRestoreStatus.networkError,
-        previousRole: savedRole,
-        errorMessage: 'Connection timed out while checking your session.',
-      );
-    } catch (e) {
-      return SessionRestoreResult(
-        status: SessionRestoreStatus.networkError,
-        previousRole: savedRole,
-        errorMessage: e.toString(),
-      );
     }
+
+    return SessionRestoreResult(
+      status: SessionRestoreStatus.networkError,
+      previousRole: savedRole,
+      errorMessage: 'Unable to reach Cateringzy server. Please tap Retry.',
+    );
   }
 
   Future<void> logout() async {

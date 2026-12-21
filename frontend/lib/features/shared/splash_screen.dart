@@ -31,8 +31,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   late final Animation<double> _loaderFade;
 
   Timer? _minDurationTimer;
+  Timer? _slowStartTimer;
   Timer? _maxTimeoutTimer;
   bool _minDurationElapsed = false;
+  bool _showSlowStartHint = false;
   bool _completed = false;
   bool _animationsConfigured = false;
 
@@ -139,8 +141,14 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       });
     }
 
+    // Let users know when the cloud server is waking from sleep
+    _slowStartTimer = Timer(const Duration(seconds: 6), () {
+      if (!mounted || _completed) return;
+      setState(() => _showSlowStartHint = true);
+    });
+
     // Never remain indefinitely if initialization stalls unexpectedly
-    _maxTimeoutTimer = Timer(const Duration(seconds: 14), () {
+    _maxTimeoutTimer = Timer(const Duration(seconds: 78), () {
       if (!mounted || _completed) return;
       final auth = ref.read(authProvider);
       if (auth.status == AuthStatus.initial) {
@@ -157,6 +165,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     }
 
     _completed = true;
+    _slowStartTimer?.cancel();
     _highlightController.stop();
     ref.read(splashCompletedProvider.notifier).state = true;
   }
@@ -164,6 +173,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   @override
   void dispose() {
     _minDurationTimer?.cancel();
+    _slowStartTimer?.cancel();
     _maxTimeoutTimer?.cancel();
     _entranceController.dispose();
     _highlightController.dispose();
@@ -182,7 +192,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     final size = MediaQuery.sizeOf(context);
     final logoSize = math.min(size.width * 0.48, size.height * 0.28).clamp(132.0, 224.0);
     final isCompactHeight = size.height < 620;
-    final isInitError = authState.status == AuthStatus.initError;
+    final isInitError =
+        authState.status == AuthStatus.initError && !authState.isBusy;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -409,10 +420,15 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                                           ),
                                           const SizedBox(height: 12),
                                           Text(
-                                            context.tr(
-                                              'Connecting Opportunities...',
-                                              'வாய்ப்புகளை இணைக்கிறது...',
-                                            ),
+                                            _showSlowStartHint
+                                                ? context.tr(
+                                                    'Waking up server... Please wait.',
+                                                    'சேவையகம் தயாராகிறது... காத்திருக்கவும்.',
+                                                  )
+                                                : context.tr(
+                                                    'Connecting Opportunities...',
+                                                    'வாய்ப்புகளை இணைக்கிறது...',
+                                                  ),
                                             textAlign: TextAlign.center,
                                             style: TextStyle(
                                               fontSize: 12.5,

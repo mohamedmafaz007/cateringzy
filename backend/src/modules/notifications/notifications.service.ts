@@ -40,6 +40,10 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
+  isFirebaseConfigured(): boolean {
+    return this.firebaseInitialized;
+  }
+
   async registerDeviceToken(userId: string, token: string, platform: DevicePlatform) {
     return this.prisma.deviceToken.upsert({
       where: { token },
@@ -128,32 +132,36 @@ export class NotificationsService implements OnModuleInit {
     data: Record<string, string>,
   ) {
     try {
-      const tokens = await this.prisma.deviceToken.findMany({
+      const allTokens = await this.prisma.deviceToken.findMany({
         where: { userId: { in: userIds }, isActive: true },
         select: { id: true, token: true },
       });
-      if (tokens.length === 0) return;
-
-      const response = await admin.messaging().sendEachForMulticast({
-        tokens: tokens.map((t) => t.token),
-        notification: { title, body },
-        data,
-        android: { priority: 'high' },
-        apns: { payload: { aps: { sound: 'default' } } },
-      });
+      if (allTokens.length === 0) return;
 
       const invalidTokenIds: string[] = [];
-      response.responses.forEach((res, idx) => {
-        if (!res.success && res.error) {
-          const code = res.error.code;
-          if (
-            code === 'messaging/registration-token-not-registered' ||
-            code === 'messaging/invalid-registration-token'
-          ) {
-            invalidTokenIds.push(tokens[idx].id);
+      const chunkSize = 500;
+      for (let i = 0; i < allTokens.length; i += chunkSize) {
+        const chunk = allTokens.slice(i, i + chunkSize);
+        const response = await admin.messaging().sendEachForMulticast({
+          tokens: chunk.map((t) => t.token),
+          notification: { title, body },
+          data,
+          android: { priority: 'high' },
+          apns: { payload: { aps: { sound: 'default' } } },
+        });
+
+        response.responses.forEach((res, idx) => {
+          if (!res.success && res.error) {
+            const code = res.error.code;
+            if (
+              code === 'messaging/registration-token-not-registered' ||
+              code === 'messaging/invalid-registration-token'
+            ) {
+              invalidTokenIds.push(chunk[idx].id);
+            }
           }
-        }
-      });
+        });
+      }
 
       if (invalidTokenIds.length > 0) {
         await this.prisma.deviceToken.updateMany({
